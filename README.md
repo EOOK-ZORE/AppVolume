@@ -30,12 +30,41 @@ Android 没有公开的「改别的应用音量」API。AudioFlinger 对「往�
 - [Shizuku](https://shizuku.rikka.app/) 已运行并授权（用于授予 `DUMP` 权限）
 - 手动授予：使用情况访问权限、无障碍服务、悬浮窗权限
 
+## 下载
+
+| 版本 | 来源 | 说明 |
+| --- | --- | --- |
+| 官方版 | [TCBOMC/AppVolume Releases](https://github.com/TCBOMC/AppVolume/releases) | 上游原项目 |
+| variant 0 适配版 | [v1.7.6-variant0](https://github.com/EOOK-ZORE/AppVolume/releases/tag/v1.7.6-variant0) | 本仓库构建，仅修正声道平衡的音效变体选择 |
+
+### 关于 variant 0 适配版
+
+如果拖「左右声道平衡」没反应、底部提示「已对 0 个会话下发」，logcat 里是
+`DynamicsProcessing variant 1 not available for creation`，说明这台设备的
+`/vendor/lib/soundfx/libdynproc.so` 只编进了 `VARIANT_FAVOR_FREQUENCY_RESOLUTION`(0)，
+而代码写死的是 `VARIANT_FAVOR_TIME_RESOLUTION`(1)，`DynamicsProcessing` 构造必然失败。
+
+适配版只改这一个常量，其余八项 `Config.Builder` 参数、界面、权限逻辑、版本号全部未动：
+
+```diff
+- DynamicsProcessing.VARIANT_FAVOR_TIME_RESOLUTION,      // 1
++ DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION, // 0
+```
+
+- 用 debug key 签名，**必须先卸载旧版**再装，重装后需重新给 Shizuku 授权
+- 改动范围、取值理由、指令级验证证据见 [AppVolume-variant0-适配说明.md](AppVolume-variant0-适配说明.md)
+- ROM 对重签名 APK 的拦截与本次改动无关，处理办法见该说明第六节
+
 ## 构建
 
 ```bash
 ./gradlew assembleRelease
 # 产物 ~2.1 MB（R8 minify），debug key 签名可直接安装
 ```
+
+需要 JDK 17 与 SDK 36（`platforms;android-36`、`build-tools;36.0.0`），项目根目录的
+`local.properties` 里填 `sdk.dir=<你的 SDK 路径>`。`gradle.properties` 里的代理配置是注释示例，
+走代理自行取消注释——Gradle 只认 `systemProp`，不读 `http_proxy` 环境变量。
 
 技术细节与踩坑记录见 [PROJECT.md](PROJECT.md)。
 
