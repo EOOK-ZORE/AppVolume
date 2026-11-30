@@ -21,3 +21,7 @@ Thumbs.db
 
 # Kotlin 编译器报错日志
 .kotlin/
+
+# 构建产物：APK 作为 Release 附件分发，不进 git 历史
+dist/
+*.apk
