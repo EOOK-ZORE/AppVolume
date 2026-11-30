@@ -206,7 +206,7 @@ object SessionEffectEngine {
      */
     private fun createBalanceEffect(sessionId: Int): DynamicsProcessing {
         val config = DynamicsProcessing.Config.Builder(
-            DynamicsProcessing.VARIANT_FAVOR_TIME_RESOLUTION,
+            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
             2,
             true, 1,   // PreEQ：启用，1 段，默认 0dB
             false, 1,  // MBC：不用
