@@ -4,19 +4,21 @@ Android **每应用独立音量 + 声道平衡**控制工具。无需 Root，通
 
 ![platform](https://img.shields.io/badge/platform-Android%2010%2B-green) ![license](https://img.shields.io/badge/license-MIT-blue)
 
-> **免 Root 适配版（Fork）**
+> **免 Root 全机型兼容适配版 · `v1.7.6-compat.1`**
 >
-> 本仓库是 [TCBOMC/AppVolume](https://github.com/TCBOMC/AppVolume) `v1.7.6` 的轻量适配分支。核心代码仅改 1 行，将声道平衡使用的 `DynamicsProcessing` 变体常量从 `variant 1` 改为 `variant 0`，以支持仅实现 `variant 0` 的厂商固件。
+> 本仓库 Fork 自 [TCBOMC/AppVolume](https://github.com/TCBOMC/AppVolume) `v1.7.6`。本版支持 `DynamicsProcessing` 变体自动回退（首次探测顺序为 `variant 0 → 1`）和音效句柄失效后的自动恢复，并增强了跨 ROM 的 `dumpsys` 音频会话解析。
+>
+> 版本号采用 `v<上游版本>-compat.<N>`，其中 `N` 是同一上游基线下的兼容修订号，避免与上游发布版本重名。
 
 ## 相关项目与版本选型
 
 | 使用场景 | 推荐项目 | 权限要求 |
 | --- | --- | --- |
 | 每应用音量与左右声道平衡（常规设备首选） | [TCBOMC/AppVolume](https://github.com/TCBOMC/AppVolume)（上游官方版） | 免 Root，需 Shizuku |
-| 声道平衡失效，日志提示 `variant 1 not available` | [EOOK-ZORE/AppVolume](#下载)（本仓库，`v1.7.6-variant0`） | 免 Root，需 Shizuku |
-| 通过自定义 `AudioEffect` 合并为单声道 `(L+R)/2` | [EOOK-ZORE/AppVolume-Monopan](https://github.com/EOOK-ZORE/AppVolume-Monopan)（同作者独立项目） | 需 Root、Magisk 和 Shizuku |
+| 声道平衡失效、音效中断或播放会话识别不全 | [EOOK-ZORE/AppVolume](#下载)（本仓库，全机型兼容适配版 `v1.7.6-compat.1`） | 免 Root，需 Shizuku |
+| 将立体声合并为单声道 `(L+R)/2` | [EOOK-ZORE/AppVolume-Monopan](https://github.com/EOOK-ZORE/AppVolume-Monopan)（独立 Magisk 模块 + 配套客户端） | 需 Root、Magisk 和 Shizuku |
 
-本 Fork 停留在 `v1.7.6`，**不含 MonoPan 配套 APK 的单声道合并代码**。如需合并声道，请从 [MonoPan Releases](https://github.com/EOOK-ZORE/AppVolume-Monopan/releases/latest) 下载 `AppVolume-1.9.4-panrestore.apk` 和 Magisk 模块，配合使用。
+本分支基于上游 `1.7.6`，**不含 MonoPan 配套客户端的单声道合并代码**。如需合并声道，请从 [MonoPan Releases](https://github.com/EOOK-ZORE/AppVolume-Monopan/releases/tag/v1.0.0) 下载 Magisk 模块和基于上游 `1.9.4` 定制的 `AppVolume-1.9.4-panrestore.apk`，两者配合使用。
 
 ## 功能
 
@@ -48,26 +50,22 @@ Android 没有公开的「改别的应用音量」API。AudioFlinger 对「往�
 
 | 版本 | 来源 | 说明 |
 | --- | --- | --- |
-| 官方版 | [TCBOMC/AppVolume Releases](https://github.com/TCBOMC/AppVolume/releases) | 上游原项目 |
-| variant 0 适配版 | [v1.7.6-variant0](https://github.com/EOOK-ZORE/AppVolume/releases/tag/v1.7.6-variant0) | 本仓库构建，仅修正声道平衡的音效变体选择 |
+| **最新全机型兼容版** | [v1.7.6-compat.1](https://github.com/EOOK-ZORE/AppVolume/releases/tag/v1.7.6-compat.1) | 推荐下载 `AppVolume-1.7.6-compat.1.apk` |
+| 历史版 | [v1.7.6-variant0](https://github.com/EOOK-ZORE/AppVolume/releases/tag/v1.7.6-variant0) | 固定使用 `variant 0`，仅供留档 |
+| 上游官方版 | [TCBOMC/AppVolume Releases](https://github.com/TCBOMC/AppVolume/releases) | 上游原项目 |
 
-### 关于 variant 0 适配版
+### 安装与升级
 
-如果拖「左右声道平衡」没反应、底部提示「已对 0 个会话下发」，logcat 里是
-`DynamicsProcessing variant 1 not available for creation`，说明这台设备的
-`/vendor/lib/soundfx/libdynproc.so` 只编进了 `VARIANT_FAVOR_FREQUENCY_RESOLUTION`(0)，
-而代码写死的是 `VARIANT_FAVOR_TIME_RESOLUTION`(1)，`DynamicsProcessing` 构造必然失败。
+- **已安装本仓库 `v1.7.6-variant0`**：两版使用同一 debug 签名，`versionCode` 从 `11` 升至 `12`，可直接覆盖升级。
+- **已安装上游官方签名包**：签名不同，请先卸载官方版，再安装本版并重新授予 Shizuku 等权限。
 
-适配版只改这一个常量，其余八项 `Config.Builder` 参数、界面、权限逻辑、版本号全部未动：
+### 兼容性改进
 
-```diff
-- DynamicsProcessing.VARIANT_FAVOR_TIME_RESOLUTION,      // 1
-+ DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION, // 0
-```
+- **声道平衡**：首次创建 `DynamicsProcessing` 时优先尝试 `variant 0`，创建或启用失败时自动回退到 `variant 1`。后续会话优先使用本进程最近成功启用的变体。
+- **音效恢复**：启用音效或写入增益失败时释放异常句柄，后续同步时按需重新挂载。
+- **会话识别**：解析 `dumpsys media.audio_flinger` 时兼容不同换行符、缺少包名的四列表格和额外列，并改进共享 UID 与多用户场景下的应用识别。
 
-- 用 debug key 签名，**必须先卸载旧版**再装，重装后需重新给 Shizuku 授权
-- 改动范围、取值理由、指令级验证证据见 [AppVolume-variant0-适配说明.md](AppVolume-variant0-适配说明.md)
-- ROM 对重签名 APK 的拦截与本次改动无关，处理办法见该说明第六节
+早期 `variant 0` 适配的排查、验证及 ROM 安装限制见 [AppVolume-variant0-适配说明.md](AppVolume-variant0-适配说明.md)。
 
 ## 构建
 

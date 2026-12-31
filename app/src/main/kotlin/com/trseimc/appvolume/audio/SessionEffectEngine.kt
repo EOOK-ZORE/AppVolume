@@ -1,7 +1,10 @@
 package com.trseimc.appvolume.audio
 
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.LoudnessEnhancer
+import android.util.Log
+import com.trseimc.appvolume.util.FileLog
 import kotlin.math.roundToInt
 
 /**
@@ -36,19 +39,35 @@ object SessionEffectEngine {
         var leftDb: Float? = null
         var rightDb: Float? = null
 
-        fun release() {
+        fun releaseLoudness() {
             runCatching { loudness?.release() }
-            runCatching { balance?.release() }
             loudness = null
-            balance = null
             gainMb = null
+        }
+
+        fun releaseBalance() {
+            runCatching { balance?.release() }
+            balance = null
             leftDb = null
             rightDb = null
+        }
+
+        fun release() {
+            releaseLoudness()
+            releaseBalance()
         }
     }
 
     private val lock = Any()
     private val handles = HashMap<Int, Handles>()
+    private val balanceVariants = BalanceVariantFallback(
+        DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+        DynamicsProcessing.VARIANT_FAVOR_TIME_RESOLUTION
+    )
+
+    /** 进程内最近一次成功启用的变体。尚未探测或两种均失败时为 null。 */
+    val activeBalanceVariant: Int?
+        get() = synchronized(lock) { balanceVariants.activeVariant }
 
     /** 挂上音效的 session 数，界面用来显示「正在生效」。 */
     @Volatile
@@ -62,7 +81,7 @@ object SessionEffectEngine {
         // 拖动期间每一下下发都是空操作（v1.4.2「拖动不实时、松手才生效」的根因）。
         val suppressed = suppressedPackage
         val polled = if (suppressed == null) sessions else sessions.filter { it.packageName != suppressed }
-        return syncInternal(polled, settings, restrictTo = null)
+        return syncInternal(polled, settings, restrictTo = null, pruneMissing = suppressed == null)
     }
 
     /**
@@ -86,7 +105,8 @@ object SessionEffectEngine {
     private fun syncInternal(
         sessions: List<AudioSessionInfo>,
         settings: Map<String, AppVolumeState>,
-        restrictTo: String?
+        restrictTo: String?,
+        pruneMissing: Boolean = false
     ): Report {
         val wanted = HashMap<Int, AppVolumeState>()
         val candidateIds = HashSet<Int>()
@@ -107,8 +127,8 @@ object SessionEffectEngine {
             val iterator = handles.entries.iterator()
             while (iterator.hasNext()) {
                 val entry = iterator.next()
-                // 只动本次涉及的会话，别的应用的音效原样保留
-                if (entry.key in candidateIds && entry.key !in wanted) {
+                // 只有完整轮询才能回收已消失的会话。拖动或单包推送时保留未参与的会话。
+                if ((pruneMissing || entry.key in candidateIds) && entry.key !in wanted) {
                     entry.value.release()
                     iterator.remove()
                 }
@@ -120,6 +140,7 @@ object SessionEffectEngine {
                 val balanceOk = applyBalance(handle, state, failures)
                 if (volumeOk) volumeApplied++
                 if (balanceOk) balanceApplied++
+                if (handle.loudness == null && handle.balance == null) handles.remove(sessionId)
             }
             attachedCount = handles.size
         }
@@ -138,17 +159,13 @@ object SessionEffectEngine {
         val db = state.gainDb
         val gainMb = if (db.isInfinite()) MIN_GAIN_MB else (db * 100f).roundToInt().coerceIn(MIN_GAIN_MB, 0)
         if (gainMb == 0) {
-            handle.loudness?.let {
-                runCatching { it.release() }
-                handle.loudness = null
-                handle.gainMb = null
-            }
+            handle.releaseLoudness()
             return false
         }
         val effect = handle.loudness ?: runCatching {
-            LoudnessEnhancer(handle.sessionId).apply { setEnabled(true) }
+            enableEffect(LoudnessEnhancer(handle.sessionId))
         }.getOrElse {
-            failures += "会话 ${handle.sessionId}：LoudnessEnhancer 挂载失败 (${reasonOf(it)})"
+            recordFailure(failures, handle.sessionId, "LoudnessEnhancer 挂载", it)
             return false
         }
         handle.loudness = effect
@@ -156,20 +173,17 @@ object SessionEffectEngine {
         runCatching {
             effect.setTargetGain(gainMb)
             handle.gainMb = gainMb
-        }.onFailure {
-            failures += "会话 ${handle.sessionId}：写入增益失败 (${reasonOf(it)})"
+        }.getOrElse {
+            handle.releaseLoudness()
+            recordFailure(failures, handle.sessionId, "LoudnessEnhancer 写入增益", it)
+            return false
         }
         return true
     }
 
     private fun applyBalance(handle: Handles, state: AppVolumeState, failures: MutableList<String>): Boolean {
         if (state.pan == 0f) {
-            handle.balance?.let {
-                runCatching { it.release() }
-                handle.balance = null
-                handle.leftDb = null
-                handle.rightDb = null
-            }
+            handle.releaseBalance()
             return false
         }
 
@@ -179,22 +193,24 @@ object SessionEffectEngine {
         if (handle.leftDb == left && handle.rightDb == right) return true
 
         val effect = handle.balance ?: runCatching {
-            createBalanceEffect(handle.sessionId).apply { setEnabled(true) }
+            createBalanceEffect(handle.sessionId)
         }.getOrElse {
-            failures += "会话 ${handle.sessionId}：DynamicsProcessing 挂载失败 (${reasonOf(it)})"
+            recordFailure(failures, handle.sessionId, "DynamicsProcessing 挂载", it)
             return false
         }
         handle.balance = effect
 
         return runCatching {
             val channelCount = effect.channelCount
-            if (channelCount >= 1) effect.setInputGainbyChannel(0, left)
+            check(channelCount > 0) { "channelCount=$channelCount" }
+            effect.setInputGainbyChannel(0, left)
             if (channelCount >= 2) effect.setInputGainbyChannel(1, right)
             handle.leftDb = left
             handle.rightDb = right
             true
         }.getOrElse {
-            failures += "会话 ${handle.sessionId}：写入声道增益失败 (${reasonOf(it)})"
+            handle.releaseBalance()
+            recordFailure(failures, handle.sessionId, "DynamicsProcessing 写入声道增益", it)
             false
         }
     }
@@ -204,21 +220,36 @@ object SessionEffectEngine {
      * 一个 -2dB/10:1 的限幅器，那会把动态压掉，不是我们要的「只改增益」。
      * 留一段 EQ 是为了保证链路里确实有处理节点，输入增益一定会被施加。
      */
-    private fun createBalanceEffect(sessionId: Int): DynamicsProcessing {
+    private fun createBalanceEffect(sessionId: Int): DynamicsProcessing = balanceVariants.create(
+        log = { logEffect("会话 $sessionId：DynamicsProcessing $it") }
+    ) { variant ->
         val config = DynamicsProcessing.Config.Builder(
-            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+            variant,
             2,
             true, 1,   // PreEQ：启用，1 段，默认 0dB
             false, 1,  // MBC：不用
             false, 1,  // PostEQ：不用
             false      // Limiter：不用
         ).build()
-        return DynamicsProcessing(0, sessionId, config)
+        enableEffect(DynamicsProcessing(0, sessionId, config))
     }
 
-    private fun reasonOf(throwable: Throwable): String =
-        throwable.cause?.message ?: throwable.message ?: throwable.javaClass.simpleName
+    private fun <T : AudioEffect> enableEffect(effect: T): T =
+        enableOrRelease(effect, { it.setEnabled(true) }, { it.release() })
 
+    private fun recordFailure(failures: MutableList<String>, sessionId: Int, action: String, t: Throwable) {
+        val reason = t.message ?: t.cause?.message ?: t.javaClass.simpleName
+        val message = "会话 $sessionId：${action}失败 ($reason)"
+        failures += message
+        logEffect(message, warning = true)
+    }
+
+    private fun logEffect(message: String, warning: Boolean = false) {
+        if (warning) Log.w(TAG, message) else Log.i(TAG, message)
+        runCatching { FileLog.log("effect", message) }
+    }
+
+    private const val TAG = "AppVolume.Effect"
     private const val MIN_PAN_DB = -60f
 
     // -60dB 已经听不见了，再低没有意义

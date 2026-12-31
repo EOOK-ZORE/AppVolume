@@ -85,61 +85,7 @@ class SessionScanner(private val context: Context) {
         text
     }.getOrNull()
 
-    /**
-     * 解析算法**与示例 APK（sulefi.volume.ctl）的 AUtils.getAudioSessionList 完全一致**：
-     *
-     * 1. 截取 `Global session refs:\n` 之后、第一个 `Hardware` 之前的整段文本 ——
-     *    中间哪怕混着顶格行也照单全收。之前我们用「遇到顶格行就 break」的写法，
-     *    在部分 ROM 上会话表中间插了别的段落，后面的会话行全被丢掉，
-     *    表现为「正在播的应用不在列表里」。
-     * 2. 每行 trim 后折叠连续空白、按空白切列，**至少 5 列**才收，不锚定行尾，
-     *    多出来的列不影响（不做整行正则匹配）。
-     * 3. 取 `parts[0]`=session、`parts[2]`=pid、`parts[3]`=uid、`parts[4]`=name。
-     */
-    fun parse(text: String): List<AudioSessionInfo> {
-        val result = ArrayList<AudioSessionInfo>()
-        val uidCache = HashMap<Int, String?>()
-        val seenSessions = HashSet<Int>()
-
-        val headerIdx = text.indexOf(SECTION_HEADER + "\n")
-        if (headerIdx < 0) return result
-        var section = text.substring(headerIdx + SECTION_HEADER.length + 1)
-
-        // 终点是行首的 Hardware 段落头；找不到就吃到结尾（后面的杂行会被列数过滤掉）
-        val hardwareIdx = section.indexOf("\nHardware")
-        if (hardwareIdx >= 0) section = section.substring(0, hardwareIdx)
-
-        // 第一行是表头（session cnt pid uid name），跳过
-        val firstNewline = section.indexOf('\n')
-        if (firstNewline < 0) return result
-        section = section.substring(firstNewline + 1)
-
-        for (rawLine in section.split('\n')) {
-            val line = rawLine.trim()
-            if (line.isEmpty()) continue
-            val parts = line.split(Regex("\\s+"))
-            if (parts.size < 5) continue
-            val sessionId = parts[0].toIntOrNull() ?: continue
-            if (sessionId <= 0 || sessionId > MAX_SESSION_ID) continue
-            // 同一个 session 可能被多个客户端引用（cnt>1），表里会出现多行，去重
-            if (!seenSessions.add(sessionId)) continue
-            val pid = parts[2].toIntOrNull() ?: 0
-            val uidValue = parts[3].toIntOrNull() ?: 0
-            val rawName = parts[4]
-            val packageName = uidCache.getOrPut(uidValue) { resolvePackage(uidValue, rawName) }
-                ?: continue
-            result.add(
-                AudioSessionInfo(
-                    sessionId = sessionId,
-                    pid = pid,
-                    uid = uidValue,
-                    packageName = packageName,
-                    rawName = rawName
-                )
-            )
-        }
-        return result
-    }
+    fun parse(text: String): List<AudioSessionInfo> = parse(text, ::resolvePackage)
 
     /**
      * 会话归属：**和示例一致，表里的 name 列是首选** —— 它是 audioserver 按 uid 反查出来的
@@ -159,10 +105,9 @@ class SessionScanner(private val context: Context) {
 
         // 2) 占位名 / 空名 → uid 反查
         if (uid > 0) {
-            val byUid = runCatching { context.packageManager.getPackagesForUid(uid) }
-                .getOrNull()
-                ?.filter { isInstalled(it) }
-                .orEmpty()
+            val byUid = runCatching {
+                packagesForUid(uid, context.packageManager::getPackagesForUid)
+            }.getOrNull()?.filter { isInstalled(it) }.orEmpty()
 
             if (rawName.startsWith(UID_NAME_PREFIX)) {
                 val hint = rawName.removePrefix(UID_NAME_PREFIX)
@@ -194,11 +139,57 @@ class SessionScanner(private val context: Context) {
 
         private const val SECTION_HEADER = "Global session refs:"
         private const val UID_NAME_PREFIX = "android.uid."
+        private const val PER_USER_RANGE = 100_000
+        private val WHITESPACE = Regex("\\s+")
 
         // session id 来自 audioserver 的全局自增计数，正常不会超过百万
         private const val MAX_SESSION_ID = 9_999_999
 
         // 诊断面板最多贴多少行原始表
         private const val RAW_DIAG_LINES = 14
+
+        /** 仅在完整 UID 查不到包时尝试主用户的 appId，保留会话原始 UID。 */
+        internal fun packagesForUid(uid: Int, lookup: (Int) -> Array<out String>?): Array<out String>? {
+            val packages = lookup(uid)
+            return if (packages.isNullOrEmpty() && uid > PER_USER_RANGE) {
+                lookup(uid % PER_USER_RANGE)
+            } else {
+                packages
+            }
+        }
+
+        internal fun parse(
+            text: String,
+            packageResolver: (Int, String) -> String?
+        ): List<AudioSessionInfo> {
+            val section = text.substringAfter(SECTION_HEADER, "")
+                .replace("\r\n", "\n").replace('\r', '\n')
+            val result = ArrayList<AudioSessionInfo>()
+            val uidCache = HashMap<Pair<Int, String>, String?>()
+            val seenSessions = HashSet<Int>()
+
+            // 部分 ROM 在表格中插入顶格杂行，只在 Hardware 段落结束解析。
+            for (rawLine in section.lineSequence()) {
+                val line = rawLine.trim()
+                if (line.startsWith("Hardware")) break
+                if (line.isEmpty()) continue
+                val parts = line.split(WHITESPACE)
+                if (parts.size < 4) continue
+                val sessionId = parts[0].toIntOrNull() ?: continue
+                if (sessionId !in 1..MAX_SESSION_ID || sessionId in seenSessions) continue
+                val rawName = parts.getOrNull(4).orEmpty()
+                val pid = parts[2].toIntOrNull() ?: 0
+                val uidValue = parts[3].toIntOrNull() ?: 0
+                // PID 可能被隐藏。有有效 UID 或候选包名时仍交给解析器判断。
+                if (uidValue <= 0 && '.' !in rawName) continue
+                val key = uidValue to rawName
+                if (key !in uidCache) uidCache[key] = packageResolver(uidValue, rawName)
+                val packageName = uidCache[key] ?: continue
+                // 第一行可能是无法解析的占位名，成功归属后才去重。
+                seenSessions.add(sessionId)
+                result.add(AudioSessionInfo(sessionId, pid, uidValue, packageName, rawName))
+            }
+            return result
+        }
     }
 }

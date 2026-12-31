@@ -15,6 +15,7 @@ import android.util.Log
 import com.trseimc.appvolume.R
 import com.trseimc.appvolume.data.VolumeRepository
 import com.trseimc.appvolume.data.VolumeSettingsStore
+import com.trseimc.appvolume.util.FileLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,6 +51,7 @@ class AudioControlService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        FileLog.init(this)
         scanner = SessionScanner(this)
         repository = VolumeRepository(this)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -101,7 +103,8 @@ class AudioControlService : Service() {
         // 每个轮询周期刷新主音量缓存：用户按音量键改了系统音量，应用增益
         // 的有效调节范围（-60×主音量）要跟着变
         MasterVolume.refresh(this)
-        SessionEffectEngine.sync(result.sessions, settings)
+        // 未读到会话表时不能把扫描失败当成所有会话都已结束。
+        if (result.rawSection != null) SessionEffectEngine.sync(result.sessions, settings)
     }
 
     private fun ensureShizuku(): ShizukuBridge = ShizukuBridge.obtain(this).also { bridge = it }

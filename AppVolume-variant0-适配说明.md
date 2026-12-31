@@ -1,3 +1,11 @@
+## 版本演进（`v1.7.6-compat.1`）
+
+[当前兼容版](README.md#下载)首次创建 `DynamicsProcessing` 时按 `variant 0 → 1` 自动探测，创建或启用失败时尝试另一变体，并记住成功的选择。音效句柄失效后可在后续同步时重新挂载，`dumpsys` 会话解析也已适配更多 ROM 输出格式。
+
+下文完整保留 `v1.7.6-variant0` 的历史排查与验证记录。固定使用 `variant 0` 的实现、版本号和安装说明仅适用于该历史版。
+
+---
+
 # AppVolume 适配说明（DynamicsProcessing variant 1 → 0）
 
 > 本仓库在官方源码基础上做了一处**功能适配**：把左右声道平衡用的 DynamicsProcessing 从

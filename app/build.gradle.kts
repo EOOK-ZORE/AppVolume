@@ -12,8 +12,8 @@ android {
         applicationId = "com.trseimc.appvolume"
         minSdk = 29
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.7.6"
+        versionCode = 12
+        versionName = "1.7.6-compat.1"
     }
 
     buildTypes {
@@ -75,4 +75,5 @@ dependencies {
     implementation("dev.rikka.shizuku:provider:13.1.5")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }
