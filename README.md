@@ -4,6 +4,20 @@ Android **每应用独立音量 + 声道平衡**控制工具。无需 Root，通
 
 ![platform](https://img.shields.io/badge/platform-Android%2010%2B-green) ![license](https://img.shields.io/badge/license-MIT-blue)
 
+> **免 Root 适配版（Fork）**
+>
+> 本仓库是 [TCBOMC/AppVolume](https://github.com/TCBOMC/AppVolume) `v1.7.6` 的轻量适配分支。核心代码仅改 1 行，将声道平衡使用的 `DynamicsProcessing` 变体常量从 `variant 1` 改为 `variant 0`，以支持仅实现 `variant 0` 的厂商固件。
+
+## 相关项目与版本选型
+
+| 使用场景 | 推荐项目 | 权限要求 |
+| --- | --- | --- |
+| 每应用音量与左右声道平衡（常规设备首选） | [TCBOMC/AppVolume](https://github.com/TCBOMC/AppVolume)（上游官方版） | 免 Root，需 Shizuku |
+| 声道平衡失效，日志提示 `variant 1 not available` | [EOOK-ZORE/AppVolume](#下载)（本仓库，`v1.7.6-variant0`） | 免 Root，需 Shizuku |
+| 通过自定义 `AudioEffect` 合并为单声道 `(L+R)/2` | [EOOK-ZORE/AppVolume-Monopan](https://github.com/EOOK-ZORE/AppVolume-Monopan)（同作者独立项目） | 需 Root、Magisk 和 Shizuku |
+
+本 Fork 停留在 `v1.7.6`，**不含 MonoPan 配套 APK 的单声道合并代码**。如需合并声道，请从 [MonoPan Releases](https://github.com/EOOK-ZORE/AppVolume-Monopan/releases/latest) 下载 `AppVolume-1.9.4-panrestore.apk` 和 Magisk 模块，配合使用。
+
 ## 功能
 
 - **每应用音量**：对任意正在发声的应用独立衰减（`LoudnessEnhancer` 负增益）
